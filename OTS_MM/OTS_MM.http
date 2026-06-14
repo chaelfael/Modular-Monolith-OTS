@@ -1,0 +1,6 @@
+@OTS_MM_HostAddress = http://localhost:5260
+
+GET {{OTS_MM_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

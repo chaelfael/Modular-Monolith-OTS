@@ -1,0 +1,111 @@
+services:
+  # 1. The Database (PostgreSQL)
+  db-postgres:
+    image: postgres:16
+    container_name: ots_ms
+    labels:
+      - "thesis_target=database"
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=password123
+      - POSTGRES_DB=ots_inventory
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    command: postgres -c max_connections=700
+
+  # 2. Message Broker (RabbitMQ) - Still here if your code expects it to exist!
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: ots_rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+
+  # 3. The Gatekeeper (Redis)
+  redis:
+    image: redis:latest
+    container_name: ots_redis
+    ports:
+      - "6379:6379"
+
+  # 4. THE MODULAR MONOLITH (Renamed to match your project!)
+  ots-mm:
+    image: chaelchristian/ots_mm:latest
+    build: . 
+    restart: on-failure
+    container_name: ots_mm_service
+    ports:
+      - "80:80" 
+    depends_on:
+      - db-postgres
+      - redis
+      - rabbitmq
+    environment:
+      - ASPNETCORE_HTTP_PORTS=80 # <--- THE MISSING PIECE! This forces .NET to use Port 80.
+      - ConnectionStrings__MonolithConStr=Host=db-postgres;Port=5432;Database=OTS_MM;Username=postgres;Password=password123;
+      - RedisConnection=redis:6379,defaultDatabase=0
+
+  # =================================================================
+  # THE OBSERVABILITY STACK 
+  # =================================================================
+
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    container_name: docker-proxy
+    environment:
+      - CONTAINERS=1 
+      - INFO=1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+  telegraf:
+    image: telegraf:latest
+    container_name: telegraf
+    ports:
+      - "9273:9273"
+    volumes:
+      - ./telegraf.conf:/etc/telegraf/telegraf.conf:ro
+    depends_on:
+      - docker-socket-proxy
+      - ots-mm # <-- Matches the service name perfectly now!
+    deploy:
+      resources:
+        limits:
+          cpus: '0.50'
+          memory: 256M
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--web.enable-remote-write-receiver'
+    depends_on:
+      - telegraf 
+    deploy:
+      resources:
+        limits:
+          cpus: '0.50'
+          memory: 512M
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+    deploy:
+      resources:
+        limits:
+          cpus: '0.50'
+          memory: 256M
+
+volumes:
+  postgres_data:
